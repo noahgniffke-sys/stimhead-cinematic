@@ -646,33 +646,103 @@ async function initHero() {
   }));
   chamberGroup.add(sparks);
 
-  // Lightning sprites — procedurally drawn jagged bolt CanvasTexture
-  function makeLightningTexture() {
+  // Lightning sprites — procedurally drawn bolts: soft outer cyan glow,
+  // mid cyan body, crisp white-cyan core, plus tapered forked branches.
+  // Seeded RNG so the bolts look identical on every load.
+  function makeLightningTexture(seed) {
+    let st = seed >>> 0;
+    const rnd = () => { st = (st * 1664525 + 1013904223) >>> 0; return st / 4294967296; };
+    const W = 512, H = 2048;
     const cv = document.createElement('canvas');
-    cv.width = 256; cv.height = 1024;
+    cv.width = W; cv.height = H;
     const lctx = cv.getContext('2d');
-    lctx.clearRect(0, 0, 256, 1024);
-    // outer cyan glow
-    lctx.shadowColor = '#00F0FF'; lctx.shadowBlur = 40;
-    lctx.strokeStyle = '#ffffff'; lctx.lineWidth = 6;
+    lctx.clearRect(0, 0, W, H);
     lctx.lineJoin = 'round';
-    lctx.beginPath();
-    let y = 0, x = 128; lctx.moveTo(x, y);
-    while (y < 1024) { y += 25 + Math.random() * 60; x = 128 + (Math.random() - 0.5) * 90; lctx.lineTo(x, y); }
-    lctx.stroke();
-    // inner yellow
-    lctx.strokeStyle = '#FFE066'; lctx.lineWidth = 2; lctx.shadowBlur = 20;
-    lctx.beginPath(); y = 0; x = 128; lctx.moveTo(x, y);
-    while (y < 1024) { y += 40 + Math.random() * 70; x = 128 + (Math.random() - 0.5) * 70; lctx.lineTo(x, y); }
-    lctx.stroke();
+    lctx.lineCap = 'round';
+
+    // Midpoint-displacement bolt between two points
+    function boltPath(x0, y0, x1, y1, displace, detail) {
+      let pts = [[x0, y0], [x1, y1]];
+      let d = displace;
+      for (let it = 0; it < detail; it++) {
+        const next = [pts[0]];
+        for (let i = 0; i < pts.length - 1; i++) {
+          const [ax, ay] = pts[i], [bx, by] = pts[i + 1];
+          const mx = (ax + bx) / 2 + (rnd() - 0.5) * d;
+          const my = (ay + by) / 2 + (rnd() - 0.5) * d * 0.25;
+          next.push([mx, my], [bx, by]);
+        }
+        pts = next;
+        d *= 0.55;
+      }
+      return pts;
+    }
+
+    const main = boltPath(W * 0.5, 0, W * 0.5 + (rnd() - 0.5) * 60, H, 150, 7);
+
+    // Forked secondary branches sprouting off the main channel
+    const branches = [];
+    const branchCount = 5;
+    for (let b = 0; b < branchCount; b++) {
+      const idx = Math.floor(main.length * (0.15 + 0.7 * ((b + rnd() * 0.6) / branchCount)));
+      const [sx, sy] = main[idx];
+      const dir = rnd() < 0.5 ? -1 : 1;
+      const len = 220 + rnd() * 320;
+      const ex = sx + dir * (70 + rnd() * 110);
+      const ey = Math.min(H, sy + len);
+      const pts = boltPath(sx, sy, ex, ey, 70, 5);
+      branches.push(pts);
+      // occasional small tertiary twig
+      if (rnd() < 0.6 && pts.length > 6) {
+        const j = Math.floor(pts.length * 0.5);
+        const [tx, ty] = pts[j];
+        branches.push(boltPath(tx, ty, tx - dir * (30 + rnd() * 50), ty + 80 + rnd() * 120, 40, 4));
+      }
+    }
+
+    const stroke = (pts, style, width, blur, blurColor) => {
+      lctx.strokeStyle = style;
+      lctx.lineWidth = width;
+      lctx.shadowBlur = blur;
+      lctx.shadowColor = blurColor || 'transparent';
+      lctx.beginPath();
+      lctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) lctx.lineTo(pts[i][0], pts[i][1]);
+      lctx.stroke();
+    };
+
+    // 1) wide outer cyan glow
+    stroke(main, 'rgba(0,240,255,0.55)', 26, 90, '#00F0FF');
+    stroke(main, 'rgba(0,240,255,0.75)', 14, 46, '#00F0FF');
+    for (const br of branches) stroke(br, 'rgba(0,240,255,0.5)', 8, 34, '#00F0FF');
+    // 2) mid cyan body
+    lctx.shadowBlur = 0;
+    stroke(main, 'rgba(120,248,255,0.95)', 7, 18, '#00F0FF');
+    for (const br of branches) stroke(br, 'rgba(90,245,255,0.85)', 3, 10, '#00F0FF');
+    // 3) crisp white-cyan core
+    stroke(main, '#F2FEFF', 2.6, 8, '#B8FBFF');
+    for (const br of branches) stroke(br, 'rgba(235,254,255,0.9)', 1.3, 5, '#B8FBFF');
+
+    // fade the bolt out softly at the very top and bottom edges
+    lctx.shadowBlur = 0;
+    lctx.globalCompositeOperation = 'destination-in';
+    const fade = lctx.createLinearGradient(0, 0, 0, H);
+    fade.addColorStop(0, 'rgba(0,0,0,0)');
+    fade.addColorStop(0.06, 'rgba(0,0,0,1)');
+    fade.addColorStop(0.94, 'rgba(0,0,0,1)');
+    fade.addColorStop(1, 'rgba(0,0,0,0)');
+    lctx.fillStyle = fade;
+    lctx.fillRect(0, 0, W, H);
+    lctx.globalCompositeOperation = 'source-over';
+
     const tex = new THREE.CanvasTexture(cv);
     tex.anisotropy = 8;
     return tex;
   }
   const boltL = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.7, 3),
+    new THREE.PlaneGeometry(1.0, 3.2),
     new THREE.MeshBasicMaterial({
-      map: makeLightningTexture(),
+      map: makeLightningTexture(1337),
       transparent: true, opacity: 0,
       blending: THREE.AdditiveBlending, depthWrite: false,
       side: THREE.DoubleSide,
@@ -682,9 +752,9 @@ async function initHero() {
   boltL.rotation.z = 0.4;
   chamberGroup.add(boltL);
   const boltR = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.7, 3),
+    new THREE.PlaneGeometry(1.0, 3.2),
     new THREE.MeshBasicMaterial({
-      map: makeLightningTexture(),
+      map: makeLightningTexture(4242),
       transparent: true, opacity: 0,
       blending: THREE.AdditiveBlending, depthWrite: false,
       side: THREE.DoubleSide,
@@ -778,13 +848,32 @@ async function initHero() {
     morphPos[i*3+2] = morphStart[i*3+2];
   }
   morphGeo.setAttribute('position', new THREE.BufferAttribute(morphPos, 3));
+  // Soft circular glow sprite so morph particles read as round, electric
+  // points of light (like the synapse nodes) instead of hard squares.
+  function makeGlowSpriteTexture() {
+    const S = 128;
+    const cv = document.createElement('canvas');
+    cv.width = S; cv.height = S;
+    const g = cv.getContext('2d');
+    const grad = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+    grad.addColorStop(0.00, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.18, 'rgba(210,253,255,0.95)');
+    grad.addColorStop(0.40, 'rgba(0,240,255,0.55)');
+    grad.addColorStop(0.70, 'rgba(0,240,255,0.14)');
+    grad.addColorStop(1.00, 'rgba(0,240,255,0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, S, S);
+    return new THREE.CanvasTexture(cv);
+  }
   const morphMat = new THREE.PointsMaterial({
     color: 0x00F0FF,
-    size: 0.05,
+    size: 0.075,
+    map: makeGlowSpriteTexture(),
     transparent: true,
     opacity: 0,
     blending: THREE.AdditiveBlending,
     sizeAttenuation: true,
+    depthWrite: false,
   });
   const morphParticles = new THREE.Points(morphGeo, morphMat);
   scene.add(morphParticles);
